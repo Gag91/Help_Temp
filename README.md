@@ -37,7 +37,7 @@ hm -b
 ```
 ### Manual
 ```bash
-g++ src/*.cpp
+g++ src/*.cpp -Iinclude
 ```
 
 ## License
