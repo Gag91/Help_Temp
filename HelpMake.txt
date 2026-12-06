@@ -1,0 +1,9 @@
+Output: ht
+Includes {
+    include
+    .
+}
+
+InputFiles {
+    src/**/*.cpp
+}
