@@ -2,189 +2,189 @@
 #include "template.hpp"
 #include "utils.hpp"
 
-#include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
 #include <vector>
 
-struct Options {
-    bool help = false;
-    bool license = false;
-    bool version = false;
-    bool dump_version = false;
-    bool dry_run = false;
-};
+namespace {
 
-struct Flag {
-    std::string_view shortName;
-    std::string_view longName;
-    bool Options::*field;
-};
+    struct Options {
+        bool help = false;
+        bool license = false;
+        bool version = false;
+        bool dump_version = false;
+        bool dry_run = false;
+        bool force = false;
+        bool list = false;
+        std::filesystem::path output_dir = ".";
+        std::vector<std::string> arguments;
+    };
 
-static constexpr std::array flags = {
-    Flag{"-h", "--help", &Options::help},
-    Flag{"-l", "--license", &Options::license},
-    Flag{"-v", "--version", &Options::version},
-    Flag{"-dp", "-dumpversion", &Options::dump_version},
-    Flag{"-n", "--dry-run", &Options::dry_run},
-};
+    bool valid_project_name(std::string_view name) {
+        if (name.empty() || name == "." || name == "..")
+            return false;
+        for (const unsigned char character : name) {
+            if (!std::isalnum(character) && character != '_' && character != '-')
+                return false;
+        }
+        return true;
+    }
+
+    std::vector<std::filesystem::path> expected_files(std::string_view type, std::string_view name) {
+        if (type == "go" || type == "golang")
+            return {"src/main.go", "HelpMake.txt", ".gitignore", "README.md"};
+        if (type == "zig")
+            return {"src/main.zig", "HelpMake.txt", ".gitignore", "README.md"};
+        if (type == "python" || type == "python3" || type == "py") {
+            std::string module = "project_";
+            module += name;
+            for (char &character : module) {
+                if (character == '-')
+                    character = '_';
+            }
+            return {"src/main.py", "src/" + module + ".py", "HelpMake.txt", ".gitignore", "README.md"};
+        }
+        if (type == "pawn")
+            return {"src/" + std::string(name) + ".sma", "HelpMake.txt", ".gitignore", "README.md"};
+        if (type == "raylib-c" || type == "raylibc")
+            return {"src/main.c", "src/" + std::string(name) + ".c", "include/" + std::string(name) + ".h",
+                    "HelpMake.txt", ".gitignore", "README.md"};
+        if (type == "c")
+            return {"src/main.c", "src/" + std::string(name) + ".c", "include/" + std::string(name) + ".h",
+                    "HelpMake.txt", ".gitignore", "README.md"};
+        return {"src/main.cpp", "src/" + std::string(name) + ".cpp", "include/" + std::string(name) + ".hpp",
+                "HelpMake.txt", ".gitignore", "README.md"};
+    }
+
+    void print_templates() {
+        std::cout << "Available templates:\n"
+                  << "  cpp       Standard C++20\n"
+                  << "  c         Standard C17\n"
+                  << "  raylib    C++ with Raylib\n"
+                  << "  raylib-c  C with Raylib\n"
+                  << "  glfw      C++ with GLFW and OpenGL\n"
+                  << "  sdl       C++ with SDL2\n"
+                  << "  sdl3      C++ with SDL3\n"
+                  << "  sfml      C++ with SFML 3\n"
+                  << "  go        Go\n"
+                  << "  python    Python\n"
+                  << "  pawn      Pawn (AMX Mod X plugin)\n"
+                  << "  zig       Zig\n";
+    }
+
+    bool parse_options(int argc, char *argv[], Options &options) {
+        for (int index = 1; index < argc; ++index) {
+            const std::string_view argument = argv[index];
+            if (argument == "-h" || argument == "--help") {
+                options.help = true;
+            } else if (argument == "-l" || argument == "--license") {
+                options.license = true;
+            } else if (argument == "-v" || argument == "--version") {
+                options.version = true;
+            } else if (argument == "-dp" || argument == "-dumpversion" || argument == "--dump-version") {
+                options.dump_version = true;
+            } else if (argument == "-n" || argument == "--dry-run") {
+                options.dry_run = true;
+            } else if (argument == "-f" || argument == "--force") {
+                options.force = true;
+            } else if (argument == "--list") {
+                options.list = true;
+            } else if (argument == "-o" || argument == "--output") {
+                if (index + 1 >= argc) {
+                    print_error("Missing directory after '" + std::string(argument) + "'.");
+                    return false;
+                }
+                options.output_dir = argv[++index];
+            } else if (!argument.empty() && argument.front() == '-') {
+                print_error("Unknown option '" + std::string(argument) + "'. Use '--help' for available options.");
+                return false;
+            } else {
+                options.arguments.emplace_back(argument);
+            }
+        }
+        return true;
+    }
+} // namespace
 
 int main(int argc, char *argv[]) {
-    Options opts;
-    std::vector<std::string> arguments;
+    Options options;
+    if (!parse_options(argc, argv, options))
+        return 2;
 
-    for (int i = 1; i < argc; ++i) {
-        std::string_view arg = argv[i];
-
-        if (arg.empty() || arg.front() != '-') {
-            arguments.emplace_back(arg);
-            continue;
-        }
-
-        auto it = std::find_if(flags.begin(), flags.end(), [&](const Flag &f) {
-            return arg == f.shortName || arg == f.longName;
-        });
-
-        if (it == flags.end()) {
-            print_error("Unknown flag '" + std::string(arg) + "'. Use '--help' for available options.");
-            return 1;
-        }
-
-        opts.*(it->field) = true;
-    }
-
-    if (argc < 2 || opts.help)
+    if (options.help)
         return ht::cli::help();
-    if (opts.license)
+    if (options.license)
         return ht::cli::license();
-    if (opts.version)
+    if (options.version)
         return ht::cli::version();
-    if (opts.dump_version)
+    if (options.dump_version)
         return ht::cli::dump_version();
-
-    if (arguments.size() != 2) {
-        print_error("Invalid number of arguments. Usage: ht <language> <project_name>");
-        return 1;
+    if (options.list) {
+        print_templates();
+        return 0;
     }
 
-    const std::string language = to_lower(arguments[0]);
-    const std::string name = to_lower(arguments[1]);
-
-    if (language != "cpp" && language != "c") {
-        print_error("Unsupported language: '" + language + "'");
-        return 1;
+    if (options.arguments.size() != 2) {
+        print_error("Expected a template and project name. Run 'ht --help' for usage.");
+        return 2;
     }
 
-    const std::string src_ext = language;
-    const std::string hdr_ext = (language == "cpp") ? "hpp" : "h";
+    const std::string type = to_lower(options.arguments[0]);
+    const std::string project_name = options.arguments[1];
+    if (!valid_project_name(project_name)) {
+        print_error("Project names may contain only letters, numbers, underscores, and hyphens.");
+        return 2;
+    }
 
-    std::vector<std::filesystem::path> folders = {
-        "src",
-        "include",
-        "build",
-    };
+    auto project = makeTemplate(type, project_name);
+    if (!project) {
+        print_error("Unsupported template '" + type + "'. Run 'ht --list' to see available templates.");
+        return 2;
+    }
 
-    std::vector<std::filesystem::path> files = {
-        "src/main." + src_ext,
-        "include/" + name + "." + hdr_ext,
-        "src/" + name + "." + src_ext,
-        "HelpMake.txt",
-        ".gitignore",
-        "README.md",
-    };
-
-    if (opts.dry_run) {
-        std::cout << "Dry run: no files or folders will be created.\n";
-        std::cout << "Would create folders:\n";
-        for (const std::filesystem::path &folder : folders)
-            std::cout << "  - " << folder.string() << '\n';
-
-        std::cout << "Would create files:\n";
-        for (const std::filesystem::path &file : files)
+    const auto files = expected_files(type, project_name);
+    if (options.dry_run) {
+        std::cout << "Preview: " << project->name() << " project '" << project_name << "'\n"
+                  << "Destination: " << options.output_dir.string() << "\n"
+                  << "Directories:\n"
+                  << "  - src\n"
+                  << "  - build\n"
+                  << "  - include\n"
+                  << "Files:\n";
+        for (const auto &file : files)
             std::cout << "  - " << file.string() << '\n';
         return 0;
     }
 
-    const std::string hm_content =
-        "Output: app\n"
-        "Includes {\n"
-        "    include\n"
-        "    .\n"
-        "}\n"
-        "\n"
-        "InputFiles {\n"
-        "    src/**/*." +
-        src_ext + "\n"
-                  "}\n";
+    if (!project->create_tree(options.output_dir) || !project->fill_files(options.output_dir, options.force))
+        return 1;
 
-    const std::string gitignore_content = R"(# Compiled Object, Header, & Linker Files
-*.slo
-*.lo
-*.o
-*.obj
-*.gch
-*.pch
-*.ilk
+    printCl(BRIGHT_GREEN, "Created ");
+    printCl(CYAN, project->name());
+    printCl(WHITE, " project ");
+    printCl(BRIGHT_CYAN, "'" + project_name + "'");
+    printCl(WHITE, " in ");
+    printCl(BRIGHT_CYAN, options.output_dir.string());
+    printlnCl(WHITE, ":");
+    for (const auto &file : files) {
+        printCl(WHITE, "  + ");
+        printlnCl(GREEN, file.string());
+    }
 
-# Debugger, Library, & Executable Artifacts
-*.pdb
-*.dwo
-*.dSYM/
-*.suo
-*.idb
-*.so
-*.dylib
-*.dll
-*.so.*
-*.lai
-*.la
-*.a
-*.lib
-*.exe
-*.out
-*.app
-*.i*86
-*.x86_64
-*.hex
-*.mod
-*.smod
-
-# Build & CMake Generated Directories
-[Bb]uild/
-[Bb]uild-*/
-cmake-build-*/
-[Dd]ebug/
-[Dd]ebugPublic/
-[Rr]elease/
-[Rr]eleases/
-x64/
-x86/
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
-install_manifest.txt
-compile_commands.json
-
-# Temporary Files, Logs, & Package Managers
-*.tmp
-*.log
-*.bak
-*.swp
-.cache/
-vcpkg_installed/
-Testing/
-)";
-    const std::string readme_content = "# " + name + "\n";
-
-    Template project(language, folders, files);
-    project.create_template();
-    project.fill_file(files[3], hm_content.c_str());
-    project.fill_file(files[4], gitignore_content.c_str());
-    project.fill_file(files[5], readme_content.c_str());
-
+    std::cout << '\n';
+    if (type == "python" || type == "python3" || type == "py") {
+        printCl(YELLOW, "Run with Python: ");
+        printlnCl(BRIGHT_WHITE, "python src/main.py");
+    } else if (type == "pawn") {
+        printCl(YELLOW, "Build with AMX Mod X: ");
+        printlnCl(BRIGHT_WHITE, "amxxpc src/" + project_name + ".sma -iinclude -obuild/" + project_name + ".amxx");
+    } else {
+        printCl(YELLOW, "Build with HelpMake: ");
+        printlnCl(BRIGHT_WHITE, "hm -b");
+    }
     return 0;
 }
